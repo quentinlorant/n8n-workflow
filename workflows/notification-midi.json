@@ -1,0 +1,217 @@
+{
+  "name": "Le Home-Dino — notification de midi",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 12 * * 1-6"
+            }
+          ]
+        }
+      },
+      "id": "1acbd43a-4b65-5743-87cc-b4ef67c8e117",
+      "name": "Du lundi au samedi à midi",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "f05a9275-ec9f-52db-8e8c-a42a97bcea50",
+      "name": "Lancement manuel",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "fileSelector": "/veille/config/veille.json",
+        "options": {}
+      },
+      "id": "0510405f-59aa-5407-8b58-69e8ff14ad20",
+      "name": "Lire la configuration",
+      "type": "n8n-nodes-base.readWriteFile",
+      "typeVersion": 1.1,
+      "position": [
+        240,
+        100
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "fromJson",
+        "options": {}
+      },
+      "id": "5aa06c2c-db05-531b-a3c2-167159bd051f",
+      "name": "Configuration",
+      "type": "n8n-nodes-base.extractFromFile",
+      "typeVersion": 1.1,
+      "position": [
+        460,
+        100
+      ]
+    },
+    {
+      "parameters": {
+        "fileSelector": "/veille/public/editions/index.json",
+        "options": {}
+      },
+      "id": "1d41d1d3-e324-5e7d-919c-e31a482536af",
+      "name": "Lire l'index",
+      "type": "n8n-nodes-base.readWriteFile",
+      "typeVersion": 1.1,
+      "position": [
+        680,
+        100
+      ],
+      "executeOnce": true,
+      "alwaysOutputData": true,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "operation": "fromJson",
+        "options": {}
+      },
+      "id": "20809094-3c85-5474-9d9c-d26d686ea3d8",
+      "name": "Index",
+      "type": "n8n-nodes-base.extractFromFile",
+      "typeVersion": 1.1,
+      "position": [
+        900,
+        100
+      ],
+      "alwaysOutputData": true,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Une seule notification par jour, et seulement si l'édition du jour existe\nconst config = $('Configuration').first().json.data;\nconst edition = ($('Index').first()?.json?.data?.editions ?? [])[0];\nconst aujourdhui = new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Paris' });\nif (!edition || edition.date !== aujourdhui) return [];\n\nconst jour = new Date(`${edition.date}T12:00:00`).toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit' });\nconst failles = edition.failles === 0 ? '' : `, dont ${edition.failles} faille${edition.failles > 1 ? 's' : ''} critique${edition.failles > 1 ? 's' : ''}`;\nconst message = edition.type === 'weekend'\n  ? `Le résumé de la semaine est prêt : ${edition.articles} articles${failles}.`\n  : `Veille du ${jour} prête : ${edition.articles} article${edition.articles > 1 ? 's' : ''}${failles}.`;\n\nreturn [{ json: {\n  topic: config.ntfy.sujet,\n  title: edition.type === 'weekend' ? 'Le Home-Dino : édition du week-end' : 'Le Home-Dino',\n  message,\n  click: config.journal_url,\n  tags: ['newspaper'],\n  priority: 3,\n} }];"
+      },
+      "id": "ad3b196b-b217-508d-9f4f-a6d63d0a00fa",
+      "name": "Préparer le message",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1120,
+        100
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('Configuration').first().json.data.ntfy.url }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json) }}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "id": "4f90b3a5-9b5c-5513-9ad8-4d400d0de618",
+      "name": "Envoyer la notification",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1340,
+        100
+      ]
+    }
+  ],
+  "connections": {
+    "Lire la configuration": {
+      "main": [
+        [
+          {
+            "node": "Configuration",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Du lundi au samedi à midi": {
+      "main": [
+        [
+          {
+            "node": "Lire la configuration",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Lancement manuel": {
+      "main": [
+        [
+          {
+            "node": "Lire la configuration",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Lire l'index": {
+      "main": [
+        [
+          {
+            "node": "Index",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Configuration": {
+      "main": [
+        [
+          {
+            "node": "Lire l'index",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Index": {
+      "main": [
+        [
+          {
+            "node": "Préparer le message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Préparer le message": {
+      "main": [
+        [
+          {
+            "node": "Envoyer la notification",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Europe/Paris",
+    "saveDataErrorExecution": "all"
+  },
+  "pinData": {},
+  "tags": []
+}

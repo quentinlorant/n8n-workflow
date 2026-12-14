@@ -1,0 +1,378 @@
+{
+  "name": "Le Home-Dino — édition du week-end",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 7 * * 6"
+            }
+          ]
+        }
+      },
+      "id": "d4f60aee-a63d-56c2-a081-e2f7e4e18721",
+      "name": "Chaque samedi à 7 h",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "ce3c406a-79d3-5bf1-8274-d926b8dc0b08",
+      "name": "Lancement manuel",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "fileSelector": "/veille/config/veille.json",
+        "options": {}
+      },
+      "id": "46fc4265-cbee-538f-be50-6358d53dab79",
+      "name": "Lire la configuration",
+      "type": "n8n-nodes-base.readWriteFile",
+      "typeVersion": 1.1,
+      "position": [
+        240,
+        100
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "fromJson",
+        "options": {}
+      },
+      "id": "e7acbe2f-af8b-5f22-95d5-6de3922ac91f",
+      "name": "Configuration",
+      "type": "n8n-nodes-base.extractFromFile",
+      "typeVersion": 1.1,
+      "position": [
+        460,
+        100
+      ]
+    },
+    {
+      "parameters": {
+        "fileSelector": "/veille/public/editions/index.json",
+        "options": {}
+      },
+      "id": "2dbcf828-3c9b-540f-8014-4dbd27d02f4f",
+      "name": "Lire l'index",
+      "type": "n8n-nodes-base.readWriteFile",
+      "typeVersion": 1.1,
+      "position": [
+        680,
+        100
+      ],
+      "executeOnce": true,
+      "alwaysOutputData": true,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "operation": "fromJson",
+        "options": {}
+      },
+      "id": "e40a7c36-453d-50f0-9ee0-83bffc40415d",
+      "name": "Index",
+      "type": "n8n-nodes-base.extractFromFile",
+      "typeVersion": 1.1,
+      "position": [
+        900,
+        100
+      ],
+      "alwaysOutputData": true,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Éditions quotidiennes des 6 derniers jours (du lundi au vendredi)\nconst editions = $('Index').first()?.json?.data?.editions ?? [];\nconst debut = new Date(Date.now() - 6 * 86400000).toLocaleDateString('sv-SE', { timeZone: 'Europe/Paris' });\nreturn editions\n  .filter((e) => e.type === 'quotidienne' && e.date >= debut)\n  .map((e) => ({ json: { chemin: `/veille/public/editions/${e.id}.json` } }));"
+      },
+      "id": "45c440a1-de33-5a96-87c3-71a22eef0685",
+      "name": "Éditions de la semaine",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1120,
+        100
+      ]
+    },
+    {
+      "parameters": {
+        "fileSelector": "={{ $json.chemin }}",
+        "options": {}
+      },
+      "id": "a818a08a-275b-5352-a646-dc6df18079c9",
+      "name": "Lire les éditions",
+      "type": "n8n-nodes-base.readWriteFile",
+      "typeVersion": 1.1,
+      "position": [
+        1340,
+        100
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "fromJson",
+        "options": {}
+      },
+      "id": "0b04c483-f07e-575c-a3c0-e5e64264c390",
+      "name": "Éditions",
+      "type": "n8n-nodes-base.extractFromFile",
+      "typeVersion": 1.1,
+      "position": [
+        1560,
+        100
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Failles critiques, top 5 et chiffres de la semaine, puis demande d'édito\nconst config = $('Configuration').first().json.data;\nconst editions = $input.all().map((i) => i.json.data).filter(Boolean).sort((a, b) => a.date.localeCompare(b.date));\nconst articles = editions.flatMap((e) => e.articles.map((a) => ({ ...a, edition: e.date })));\nconst parScore = [...articles].sort((a, b) => b.score - a.score || b.publie.localeCompare(a.publie));\n\nconst failles = articles.filter((a) => a.faille_critique)\n  .map(({ titre, url, image, edition, rubrique, resume }) => ({ titre, url, image, date: edition, rubrique, resume }));\nconst top5 = parScore.slice(0, 5);\nconst categories = Object.entries(config.categories).map(([nom, poids]) => ({\n  nom, poids, articles: articles.filter((a) => a.categorie === nom).length,\n}));\n\nconst samedi = new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Paris' });\nconst edition = {\n  id: `semaine-${samedi}`,\n  type: 'weekend',\n  date: samedi,\n  genere: new Date().toISOString(),\n  semaine: { debut: editions[0]?.date ?? samedi, fin: editions.at(-1)?.date ?? samedi },\n  stats: { articles: articles.length, failles: failles.length, editions: editions.length },\n  titre: '',\n  edito: '',\n  failles,\n  top5,\n  chiffres: categories,\n};\n\nconst liste = (tab) => tab.map((a) => `- [${a.categorie ?? 'Sécurité'}] ${a.titre} : ${a.resume}`).join('\\n') || '- aucune';\nconst demande = {\n  model: config.ollama.modele,\n  stream: false,\n  options: { temperature: 0.4, num_ctx: config.ollama.contexte },\n  format: { type: 'object', properties: { titre: { type: 'string' }, edito: { type: 'string' } }, required: ['titre', 'edito'] },\n  messages: [\n    { role: 'system', content: \"Tu es le rédacteur en chef du « Home-Dino », journal de veille informatique d'un ingénieur système et réseau. Rédige en français l'édito de la semaine : un titre court (moins de 10 mots) et un texte de deux paragraphes séparés par une ligne vide. Le premier paragraphe reprend les failles importantes de la semaine et ce qu'il faut appliquer ; le second, les faits marquants et les tendances. N'invente rien : appuie-toi uniquement sur les articles fournis.\" },\n    { role: 'user', content: `Failles critiques de la semaine :\\n${liste(failles)}\\n\\nArticles les mieux notés :\\n${liste(parScore.slice(0, 10))}` },\n  ],\n};\nreturn [{ json: { edition, demande } }];"
+      },
+      "id": "1f3c1e2e-03e8-5410-9c63-b929392f3c69",
+      "name": "Composer le week-end",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1780,
+        100
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('Configuration').first().json.data.ollama.url }}/api/chat",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.demande) }}",
+        "options": {
+          "timeout": 600000,
+          "batching": {
+            "batch": {
+              "batchSize": 1,
+              "batchInterval": 0
+            }
+          }
+        }
+      },
+      "id": "1a56f6e4-79f6-5883-8f77-67d6552226a8",
+      "name": "Rédiger l'édito de la semaine",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2000,
+        100
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Écrit l'édition du week-end, puis met à jour l'index des éditions\nconst config = $('Configuration').first().json.data;\nconst { edition } = $('Composer le week-end').first().json;\ntry {\n  const r = JSON.parse($json.message?.content ?? '{}');\n  edition.titre = (r.titre ?? '').trim();\n  edition.edito = (r.edito ?? '').trim();\n} catch (e) { /* édition publiée sans édito */ }\n\nconst editions = ($('Index').first()?.json?.data?.editions ?? []).filter((e) => e.id !== edition.id);\nconst limite = new Date(Date.now() - config.retention_jours * 86400000).toLocaleDateString('sv-SE', { timeZone: 'Europe/Paris' });\nconst resume = { id: edition.id, type: edition.type, date: edition.date, articles: edition.stats.articles, failles: edition.stats.failles };\nconst index = {\n  genere: new Date().toISOString(),\n  editions: [resume, ...editions].filter((e) => e.date >= limite).sort((a, b) => b.date.localeCompare(a.date) || (a.type === 'weekend' ? -1 : 1)),\n};\nreturn [{ json: edition }, { json: index }];"
+      },
+      "id": "a67c4b8b-d3a0-5fcc-9a2d-dc72315dacc4",
+      "name": "Finaliser le week-end",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2220,
+        100
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "toJson",
+        "mode": "each",
+        "options": {
+          "fileName": "={{ $json.editions ? 'index.json' : $json.id + '.json' }}",
+          "format": true
+        }
+      },
+      "id": "01a570d8-d1e3-5331-9128-6fcaca2fe500",
+      "name": "Convertir en JSON",
+      "type": "n8n-nodes-base.convertToFile",
+      "typeVersion": 1.1,
+      "position": [
+        2440,
+        100
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "write",
+        "fileName": "={{ '/veille/public/editions/' + $binary.data.fileName }}",
+        "dataPropertyName": "data",
+        "options": {}
+      },
+      "id": "2ef7bb76-a033-581c-abb6-35769a99292f",
+      "name": "Écrire les fichiers",
+      "type": "n8n-nodes-base.readWriteFile",
+      "typeVersion": 1.1,
+      "position": [
+        2660,
+        100
+      ]
+    }
+  ],
+  "connections": {
+    "Lire la configuration": {
+      "main": [
+        [
+          {
+            "node": "Configuration",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Chaque samedi à 7 h": {
+      "main": [
+        [
+          {
+            "node": "Lire la configuration",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Lancement manuel": {
+      "main": [
+        [
+          {
+            "node": "Lire la configuration",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Lire l'index": {
+      "main": [
+        [
+          {
+            "node": "Index",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Convertir en JSON": {
+      "main": [
+        [
+          {
+            "node": "Écrire les fichiers",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Configuration": {
+      "main": [
+        [
+          {
+            "node": "Lire l'index",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Index": {
+      "main": [
+        [
+          {
+            "node": "Éditions de la semaine",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Éditions de la semaine": {
+      "main": [
+        [
+          {
+            "node": "Lire les éditions",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Lire les éditions": {
+      "main": [
+        [
+          {
+            "node": "Éditions",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Éditions": {
+      "main": [
+        [
+          {
+            "node": "Composer le week-end",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Composer le week-end": {
+      "main": [
+        [
+          {
+            "node": "Rédiger l'édito de la semaine",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Rédiger l'édito de la semaine": {
+      "main": [
+        [
+          {
+            "node": "Finaliser le week-end",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Finaliser le week-end": {
+      "main": [
+        [
+          {
+            "node": "Convertir en JSON",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Europe/Paris",
+    "saveDataErrorExecution": "all"
+  },
+  "pinData": {},
+  "tags": []
+}

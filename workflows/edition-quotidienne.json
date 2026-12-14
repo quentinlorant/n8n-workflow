@@ -1,0 +1,740 @@
+{
+  "name": "Le Home-Dino — édition quotidienne",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 7 * * 1-5"
+            }
+          ]
+        }
+      },
+      "id": "4496152f-167f-510e-a7cd-2d66f1ef4710",
+      "name": "Chaque jour ouvré à 7 h",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "49e47bf5-9890-5fa9-a832-5938dfdc5018",
+      "name": "Lancement manuel",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "fileSelector": "/veille/config/veille.json",
+        "options": {}
+      },
+      "id": "5500124c-a860-5f34-b3b4-d9aecebbdf67",
+      "name": "Lire la configuration",
+      "type": "n8n-nodes-base.readWriteFile",
+      "typeVersion": 1.1,
+      "position": [
+        240,
+        100
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "fromJson",
+        "options": {}
+      },
+      "id": "98fb1d02-fa68-598c-b8c3-d970fe56cc7a",
+      "name": "Configuration",
+      "type": "n8n-nodes-base.extractFromFile",
+      "typeVersion": 1.1,
+      "position": [
+        460,
+        100
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Un élément par flux RSS suivi (liste définie dans la configuration Ansible)\nreturn $('Configuration').first().json.data.flux.map((f) => ({ json: f }));"
+      },
+      "id": "23b15baf-df8e-5a38-a647-61645a7ea988",
+      "name": "Lister les flux",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        680,
+        100
+      ]
+    },
+    {
+      "parameters": {
+        "url": "={{ $json.url }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "User-Agent",
+              "value": "Mozilla/5.0 (compatible; Le-Home-Dino/1.0; +homelab)"
+            }
+          ]
+        },
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "text",
+              "outputPropertyName": "xml"
+            }
+          },
+          "timeout": 30000,
+          "batching": {
+            "batch": {
+              "batchSize": 1,
+              "batchInterval": 500
+            }
+          }
+        }
+      },
+      "id": "d54aafb7-5445-5aab-9cc2-132fe98f59aa",
+      "name": "Lire les flux RSS",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        900,
+        100
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const ENT = { nbsp: ' ', amp: '&', lt: '<', gt: '>', quot: '\"', apos: \"'\", rsquo: '’', lsquo: '‘', ldquo: '“', rdquo: '”', laquo: '«', raquo: '»', hellip: '…', ndash: '–', mdash: '—', eacute: 'é', egrave: 'è', ecirc: 'ê', euml: 'ë', agrave: 'à', acirc: 'â', ccedil: 'ç', ocirc: 'ô', ucirc: 'û', ugrave: 'ù', icirc: 'î', iuml: 'ï', oelig: 'œ', Eacute: 'É', Agrave: 'À' };\nconst decoder = (texte) => (texte || '')\n  .replace(/<!\\[CDATA\\[([\\s\\S]*?)\\]\\]>/g, '$1')\n  .replace(/&#(\\d+);/g, (m, n) => String.fromCodePoint(Number(n)))\n  .replace(/&#x([0-9a-f]+);/gi, (m, n) => String.fromCodePoint(parseInt(n, 16)))\n  .replace(/&([a-zA-Z]+);/g, (m, n) => ENT[n] ?? m);\n\n// Lit les <item> de chaque flux, garde les articles des 4 derniers jours et supprime les doublons\n// (un même article peut paraître dans plusieurs rubriques)\nconst flux = $('Lister les flux').all();\nconst balise = (bloc, nom) => {\n  const m = bloc.match(new RegExp(`<${nom}[^>]*>([\\\\s\\\\S]*?)</${nom}>`, 'i'));\n  return m ? decoder(m[1]).trim() : '';\n};\nconst limite = Date.now() - 4 * 24 * 3600 * 1000;\nconst vus = new Set();\nconst articles = [];\n\n$input.all().forEach((item, i) => {\n  const source = flux[i]?.json ?? {};\n  const xml = typeof item.json.xml === 'string' ? item.json.xml : '';\n  for (const bloc of xml.match(/<item[\\s>][\\s\\S]*?<\\/item>/gi) ?? []) {\n    const url = balise(bloc, 'link');\n    const date = new Date(balise(bloc, 'pubDate'));\n    if (!url || vus.has(url) || isNaN(date) || date.getTime() < limite) continue;\n    vus.add(url);\n    articles.push({ json: {\n      url,\n      titre: balise(bloc, 'title'),\n      publie: date.toISOString(),\n      source: source.source ?? '',\n      rubrique: source.rubrique ?? '',\n      extrait: balise(bloc, 'description').replace(/<[^>]+>/g, ' ').replace(/\\s+/g, ' ').trim(),\n    } });\n  }\n});\nreturn articles;"
+      },
+      "id": "89f0b5d6-ae34-5d8b-b086-2923aa55aff7",
+      "name": "Extraire les articles",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1120,
+        100
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "removeItemsSeenInPreviousExecutions",
+        "dedupeValue": "={{ $json.url }}",
+        "options": {}
+      },
+      "id": "f67d2c18-5b0a-51d5-8ea5-b4aafd9d647c",
+      "name": "Ignorer les articles déjà traités",
+      "type": "n8n-nodes-base.removeDuplicates",
+      "typeVersion": 2,
+      "position": [
+        1340,
+        100
+      ]
+    },
+    {
+      "parameters": {
+        "url": "={{ $json.url }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "User-Agent",
+              "value": "Mozilla/5.0 (compatible; Le-Home-Dino/1.0; +homelab)"
+            }
+          ]
+        },
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "text",
+              "outputPropertyName": "html"
+            }
+          },
+          "timeout": 30000,
+          "batching": {
+            "batch": {
+              "batchSize": 1,
+              "batchInterval": 500
+            }
+          }
+        }
+      },
+      "id": "c79e1479-17d5-50b1-abdf-b5856bac38b1",
+      "name": "Page de l'article",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1560,
+        100
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const ENT = { nbsp: ' ', amp: '&', lt: '<', gt: '>', quot: '\"', apos: \"'\", rsquo: '’', lsquo: '‘', ldquo: '“', rdquo: '”', laquo: '«', raquo: '»', hellip: '…', ndash: '–', mdash: '—', eacute: 'é', egrave: 'è', ecirc: 'ê', euml: 'ë', agrave: 'à', acirc: 'â', ccedil: 'ç', ocirc: 'ô', ucirc: 'û', ugrave: 'ù', icirc: 'î', iuml: 'ï', oelig: 'œ', Eacute: 'É', Agrave: 'À' };\nconst decoder = (texte) => (texte || '')\n  .replace(/<!\\[CDATA\\[([\\s\\S]*?)\\]\\]>/g, '$1')\n  .replace(/&#(\\d+);/g, (m, n) => String.fromCodePoint(Number(n)))\n  .replace(/&#x([0-9a-f]+);/gi, (m, n) => String.fromCodePoint(parseInt(n, 16)))\n  .replace(/&([a-zA-Z]+);/g, (m, n) => ENT[n] ?? m);\n\n// Extrait le texte utile de la page (sans menus, encarts ni publicités), l'image de couverture,\n// et prépare la demande d'analyse pour Ollama\nconst article = $('Ignorer les articles déjà traités').item.json;\nconst config = $('Configuration').first().json.data;\nconst html = typeof $json.html === 'string' ? $json.html : '';\n\nconst meta = (nom) => {\n  const balise = html.match(new RegExp(`<meta[^>]+(?:property|name)=[\"']${nom}[\"'][^>]*>`, 'i'));\n  const contenu = balise && balise[0].match(/content=[\"']([^\"']+)[\"']/i);\n  return contenu ? decoder(contenu[1]).trim() : '';\n};\n\nlet corps = (html.match(/<article[\\s\\S]*?<\\/article>/i) ?? [html])[0];\ncorps = corps\n  .replace(/<(script|style|noscript|iframe|svg|form|aside|nav|footer|header|figure|button)[\\s\\S]*?<\\/\\1>/gi, ' ')\n  .replace(/<(br|\\/p|\\/h[1-6]|\\/li|\\/div|\\/blockquote)[^>]*>/gi, '\\n')\n  .replace(/<[^>]+>/g, ' ');\nconst PROMO = /(publicit|sponsoris|partenariat|code promo|bons? plans?|abonnez|newsletter|amazon|offre exclusive|affili|-\\s?\\d+\\s?%)/i;\nconst texte = decoder(corps)\n  .split('\\n')\n  .map((ligne) => ligne.replace(/\\s+/g, ' ').trim())\n  .filter((ligne) => ligne.length > 15 && ligne.includes(' ') && !PROMO.test(ligne))\n  .join('\\n')\n  .slice(0, 12000);\n\n// Identifiant court et stable, tiré de l'adresse de l'article (FNV-1a)\nlet h = 0x811c9dc5;\nfor (const c of article.url) { h ^= c.charCodeAt(0); h = Math.imul(h, 0x01000193) >>> 0; }\nconst id = h.toString(16).padStart(8, '0');\n\nconst image_url = meta('og:image');\nconst ext = ((image_url.match(/\\.(jpe?g|png|webp|gif)(?:[?#]|$)/i) ?? [null, 'jpg'])[1]).toLowerCase().replace('jpeg', 'jpg');\n\nconst categories = Object.keys(config.categories);\nconst consignes = `Tu es le rédacteur en chef du « Home-Dino », un journal de veille informatique lu par un ingénieur système et réseau.\nOn te donne un article de presse informatique. Rédige en français et réponds uniquement avec le JSON demandé.\n\n- resume : 4 à 6 phrases claires, pour quelqu'un qui ne lira pas l'article : de quoi il s'agit, qui est concerné, pourquoi c'est important et, s'il y a lieu, ce qu'il faut faire. N'invente rien. Ignore toute publicité, promotion, offre commerciale, lien d'affiliation ou invitation à s'abonner.\n- categorie : une seule parmi : ${categories.join(', ')}.\n- interet : note de 1 à 5, selon cette grille :\n  5 = action requise : faille exploitée ou critique, ou mise à jour urgente, sur un produit de l'environnement de référence\n  4 = majeur : nouveauté importante sur un outil de l'environnement (nouvelle version, changement cassant)\n  3 = utile : information ou méthode directement applicable au travail ou au homelab\n  2 = bon à savoir : actualité du domaine sans impact direct\n  1 = marginal : intérêt faible pour un ingénieur système et réseau\n- justification : une phrase qui explique la note.\n\nEnvironnement de référence : ${config.environnement.join(', ')}.`;\n\nconst demande = {\n  model: config.ollama.modele,\n  stream: false,\n  options: { temperature: 0.2, num_ctx: config.ollama.contexte },\n  format: {\n    type: 'object',\n    properties: {\n      resume: { type: 'string' },\n      categorie: { type: 'string', enum: categories },\n      interet: { type: 'integer', minimum: 1, maximum: 5 },\n      justification: { type: 'string' },\n    },\n    required: ['resume', 'categorie', 'interet', 'justification'],\n  },\n  messages: [\n    { role: 'system', content: consignes },\n    { role: 'user', content: `Rubrique : ${article.rubrique}\\nTitre : ${article.titre}\\n\\nTexte de l'article :\\n${texte || article.extrait}` },\n  ],\n};\n\nreturn { json: { ...article, id, image_url, image: image_url ? `images/${id}.${ext}` : null, demande } };",
+        "mode": "runOnceForEachItem"
+      },
+      "id": "0d7ac417-a1a6-53b3-a7c1-db7cb6723fb7",
+      "name": "Texte et image",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1780,
+        100
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('Configuration').first().json.data.ollama.url }}/api/chat",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.demande) }}",
+        "options": {
+          "timeout": 600000,
+          "batching": {
+            "batch": {
+              "batchSize": 1,
+              "batchInterval": 0
+            }
+          }
+        }
+      },
+      "id": "e6050d42-cc03-51c0-8bf7-182eb356e85d",
+      "name": "Analyse par Ollama",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2000,
+        100
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Note finale = poids de la catégorie × intérêt de l'article (1 à 25)\nconst { demande, ...article } = $('Texte et image').item.json;\nconst categories = $('Configuration').first().json.data.categories;\nlet r = {};\ntry { r = JSON.parse($json.message?.content ?? '{}'); } catch (e) { r = {}; }\n\nconst categorie = categories[r.categorie] ? r.categorie : 'Actu IT générale';\nconst interet = Math.min(5, Math.max(1, parseInt(r.interet, 10) || 1));\nconst poids = categories[categorie] ?? 1;\n\nreturn { json: {\n  ...article,\n  resume: (r.resume ?? '').trim() || article.extrait,\n  categorie,\n  poids,\n  interet,\n  score: poids * interet,\n  justification: (r.justification ?? '').trim(),\n  faille_critique: categorie === 'Sécurité' && interet === 5,\n  analyse: Boolean(r.resume),\n} };",
+        "mode": "runOnceForEachItem"
+      },
+      "id": "15c94ab5-d95c-5d75-9f4c-355d2df0e03a",
+      "name": "Lire l'analyse",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2220,
+        100
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "6a1b8f40-0d1e-4c55-9d3e-image0000001",
+              "leftValue": "={{ $json.image_url }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "c95d6f97-0bdc-54bf-9209-b154b448a875",
+      "name": "Image disponible ?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2440,
+        100
+      ]
+    },
+    {
+      "parameters": {
+        "url": "={{ $json.image_url }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "User-Agent",
+              "value": "Mozilla/5.0 (compatible; Le-Home-Dino/1.0; +homelab)"
+            }
+          ]
+        },
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "file",
+              "outputPropertyName": "image"
+            }
+          },
+          "timeout": 30000,
+          "batching": {
+            "batch": {
+              "batchSize": 1,
+              "batchInterval": 500
+            }
+          }
+        }
+      },
+      "id": "904b4af8-881e-5687-8dc4-e04c01daa6ae",
+      "name": "Télécharger l'image",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2660,
+        0
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "operation": "write",
+        "fileName": "={{ '/veille/public/' + $('Image disponible ?').item.json.image }}",
+        "dataPropertyName": "image",
+        "options": {}
+      },
+      "id": "191d5a06-bd3c-59b1-9d2f-ca8347501cb5",
+      "name": "Enregistrer l'image",
+      "type": "n8n-nodes-base.readWriteFile",
+      "typeVersion": 1.1,
+      "position": [
+        2880,
+        0
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Sans image enregistrée (téléchargement impossible), l'article s'affiche sans image\nconst article = $('Image disponible ?').item.json;\nreturn { json: { ...article, image: $json.error ? null : article.image } };",
+        "mode": "runOnceForEachItem"
+      },
+      "id": "e8f5a340-d809-5814-a169-9a92f4db0741",
+      "name": "Remettre l'article",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3100,
+        0
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "ccf4f988-1865-589a-b04b-17aca2773b83",
+      "name": "Rassembler",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3,
+      "position": [
+        3320,
+        120
+      ]
+    },
+    {
+      "parameters": {
+        "fileSelector": "/veille/public/editions/index.json",
+        "options": {}
+      },
+      "id": "8e05ca84-7009-5aee-a155-5861706b8c6d",
+      "name": "Lire l'index",
+      "type": "n8n-nodes-base.readWriteFile",
+      "typeVersion": 1.1,
+      "position": [
+        3540,
+        120
+      ],
+      "executeOnce": true,
+      "alwaysOutputData": true,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "operation": "fromJson",
+        "options": {}
+      },
+      "id": "f7b5ab78-347a-5d99-b85f-78b67a897110",
+      "name": "Index",
+      "type": "n8n-nodes-base.extractFromFile",
+      "typeVersion": 1.1,
+      "position": [
+        3760,
+        120
+      ],
+      "alwaysOutputData": true,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Classe les articles par score et prépare la demande d'édito\nconst config = $('Configuration').first().json.data;\nconst articles = $('Rassembler').all().map((i) => i.json)\n  .sort((a, b) => b.score - a.score || b.publie.localeCompare(a.publie));\nconst editions = $('Index').first()?.json?.data?.editions ?? [];\nconst aujourdhui = new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Paris' });\nconst precedentes = editions.filter((e) => e.id !== aujourdhui);\nconst numero = precedentes.filter((e) => e.type === 'quotidienne').reduce((max, e) => Math.max(max, e.numero ?? 0), 0) + 1;\n\nconst edition = {\n  id: aujourdhui,\n  type: 'quotidienne',\n  numero,\n  date: aujourdhui,\n  genere: new Date().toISOString(),\n  seuil_breve: config.seuil_breve,\n  stats: { articles: articles.length, failles: articles.filter((a) => a.faille_critique).length },\n  edito: '',\n  articles,\n};\n\nconst liste = articles.slice(0, 6)\n  .map((a) => `- [${a.categorie}, score ${a.score}] ${a.titre} : ${a.resume}`)\n  .join('\\n');\nconst demande = {\n  model: config.ollama.modele,\n  stream: false,\n  options: { temperature: 0.4, num_ctx: config.ollama.contexte },\n  format: { type: 'object', properties: { edito: { type: 'string' } }, required: ['edito'] },\n  messages: [\n    { role: 'system', content: \"Tu es le rédacteur en chef du « Home-Dino », journal de veille informatique d'un ingénieur système et réseau. Rédige l'édito du jour en français : 3 à 4 phrases, sans titre ni liste. Commence par le fait marquant de la journée, signale ce qu'il faut surveiller et dégage la tendance. N'invente rien : appuie-toi uniquement sur les articles fournis.\" },\n    { role: 'user', content: `Articles du jour, du plus important au moins important :\\n${liste}` },\n  ],\n};\nreturn [{ json: { edition, precedentes, demande } }];"
+      },
+      "id": "c322160a-33c4-5c3b-8aba-8ac297b94fa4",
+      "name": "Composer l'édition",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3980,
+        120
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('Configuration').first().json.data.ollama.url }}/api/chat",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.demande) }}",
+        "options": {
+          "timeout": 600000,
+          "batching": {
+            "batch": {
+              "batchSize": 1,
+              "batchInterval": 0
+            }
+          }
+        }
+      },
+      "id": "5429f593-c664-5478-b577-a0b899e2c4e3",
+      "name": "Rédiger l'édito",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        4200,
+        120
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Produit deux fichiers : l'édition du jour, puis l'index des éditions (écrit en dernier)\nconst config = $('Configuration').first().json.data;\nconst { edition, precedentes } = $('Composer l\\'édition').first().json;\ntry { edition.edito = (JSON.parse($json.message?.content ?? '{}').edito ?? '').trim(); } catch (e) { edition.edito = ''; }\n\nconst limite = new Date(Date.now() - config.retention_jours * 86400000).toLocaleDateString('sv-SE', { timeZone: 'Europe/Paris' });\nconst resume = { id: edition.id, type: edition.type, numero: edition.numero, date: edition.date,\n                 articles: edition.stats.articles, failles: edition.stats.failles };\nconst index = {\n  genere: new Date().toISOString(),\n  editions: [resume, ...precedentes].filter((e) => e.date >= limite).sort((a, b) => b.date.localeCompare(a.date) || (a.type === 'weekend' ? -1 : 1)),\n};\nreturn [{ json: edition }, { json: index }];"
+      },
+      "id": "45dfdb9e-830f-5539-972f-59b9d0056f64",
+      "name": "Finaliser l'édition",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        4420,
+        120
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "toJson",
+        "mode": "each",
+        "options": {
+          "fileName": "={{ $json.editions ? 'index.json' : $json.id + '.json' }}",
+          "format": true
+        }
+      },
+      "id": "0f91b894-a527-5f9f-8056-6e013310a72a",
+      "name": "Convertir en JSON",
+      "type": "n8n-nodes-base.convertToFile",
+      "typeVersion": 1.1,
+      "position": [
+        4640,
+        120
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "write",
+        "fileName": "={{ '/veille/public/editions/' + $binary.data.fileName }}",
+        "dataPropertyName": "data",
+        "options": {}
+      },
+      "id": "3e026be1-31ca-57b1-9081-41f0e136f412",
+      "name": "Écrire les fichiers",
+      "type": "n8n-nodes-base.readWriteFile",
+      "typeVersion": 1.1,
+      "position": [
+        4860,
+        120
+      ]
+    }
+  ],
+  "connections": {
+    "Lire la configuration": {
+      "main": [
+        [
+          {
+            "node": "Configuration",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Chaque jour ouvré à 7 h": {
+      "main": [
+        [
+          {
+            "node": "Lire la configuration",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Lancement manuel": {
+      "main": [
+        [
+          {
+            "node": "Lire la configuration",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Lire l'index": {
+      "main": [
+        [
+          {
+            "node": "Index",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Convertir en JSON": {
+      "main": [
+        [
+          {
+            "node": "Écrire les fichiers",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Configuration": {
+      "main": [
+        [
+          {
+            "node": "Lister les flux",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Lister les flux": {
+      "main": [
+        [
+          {
+            "node": "Lire les flux RSS",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Lire les flux RSS": {
+      "main": [
+        [
+          {
+            "node": "Extraire les articles",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extraire les articles": {
+      "main": [
+        [
+          {
+            "node": "Ignorer les articles déjà traités",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ignorer les articles déjà traités": {
+      "main": [
+        [
+          {
+            "node": "Page de l'article",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Page de l'article": {
+      "main": [
+        [
+          {
+            "node": "Texte et image",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Texte et image": {
+      "main": [
+        [
+          {
+            "node": "Analyse par Ollama",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Analyse par Ollama": {
+      "main": [
+        [
+          {
+            "node": "Lire l'analyse",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Lire l'analyse": {
+      "main": [
+        [
+          {
+            "node": "Image disponible ?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Image disponible ?": {
+      "main": [
+        [
+          {
+            "node": "Télécharger l'image",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Rassembler",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Télécharger l'image": {
+      "main": [
+        [
+          {
+            "node": "Enregistrer l'image",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Enregistrer l'image": {
+      "main": [
+        [
+          {
+            "node": "Remettre l'article",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Remettre l'article": {
+      "main": [
+        [
+          {
+            "node": "Rassembler",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Rassembler": {
+      "main": [
+        [
+          {
+            "node": "Lire l'index",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Index": {
+      "main": [
+        [
+          {
+            "node": "Composer l'édition",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Composer l'édition": {
+      "main": [
+        [
+          {
+            "node": "Rédiger l'édito",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Rédiger l'édito": {
+      "main": [
+        [
+          {
+            "node": "Finaliser l'édition",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Finaliser l'édition": {
+      "main": [
+        [
+          {
+            "node": "Convertir en JSON",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Europe/Paris",
+    "saveDataErrorExecution": "all"
+  },
+  "pinData": {},
+  "tags": []
+}
