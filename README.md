@@ -46,11 +46,13 @@ flowchart LR
 
 ## Workflows
 
-| Fichier | Déclenchement | Rôle |
-|---|---|---|
-| [`workflows/edition-quotidienne.json`](workflows/edition-quotidienne.json) | lundi au vendredi, 7 h | collecte, analyse, édition du jour |
-| [`workflows/edition-week-end.json`](workflows/edition-week-end.json) | samedi, 7 h | synthèse de la semaine |
-| [`workflows/notification-midi.json`](workflows/notification-midi.json) | lundi au samedi, 12 h | message ntfy si l'édition du jour existe |
+| Workflow | Déclenchement | Rôle | Fiche détaillée |
+|---|---|---|---|
+| [`edition-quotidienne.json`](workflows/edition-quotidienne.json) | lundi au vendredi, 7 h | collecte, analyse, édition du jour | [docs/edition-quotidienne.md](docs/edition-quotidienne.md) |
+| [`edition-week-end.json`](workflows/edition-week-end.json) | samedi, 7 h | synthèse de la semaine | [docs/edition-week-end.md](docs/edition-week-end.md) |
+| [`notification-midi.json`](workflows/notification-midi.json) | lundi au samedi, 12 h | message ntfy si l'édition du jour existe | [docs/notification-midi.md](docs/notification-midi.md) |
+
+Chaque fiche décrit l'enchaînement des nœuds, les consignes données à Ollama, les choix techniques, la configuration utilisée et le dépannage.
 
 Chaque workflow a aussi un déclencheur manuel, pour un lancement à la demande depuis l'éditeur.
 
